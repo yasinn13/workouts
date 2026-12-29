@@ -38,6 +38,7 @@ let editing=null;                             // a ticked set being edited
 // ---- Drawing the screens ----
 function render(){
  const v=view();
+ if(v?.date) return summary(v.date);
  if(!v||!data.current) return home();
  const n=name(), title=`Day ${data.current.day+1}`;
  if(v.list){
@@ -67,22 +68,65 @@ function render(){
  h+=v.i<names().length-1?`<button class="line" data-a="next">Next exercise</button>`:`<button class="main" data-a="finish">Finish workout</button>`;
  app.innerHTML=h;
 }
+// The calendar (home screen)
+let shown=new Date();                          // the month on display
+const dayKey=d=>new Date(d).toDateString();    // one label per calendar day
+function calendar(){
+ const y=shown.getFullYear(),m=shown.getMonth();
+ const d=new Date(y,m,1);d.setDate(1-(d.getDay()+6)%7);   // back up to Monday
+ let h=`<div class="row"><button aria-label="Previous month" data-a="month" data-k="-1">‹</button>
+ <h1 class="month">${shown.toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</h1>
+ <button aria-label="Next month" data-a="month" data-k="1">›</button></div>
+ <div class="cal">${[...'MTWTFSS'].map(x=>`<span>${x}</span>`).join('')}</div>`;
+ do{
+  let cells='',total=0;
+  for(let i=0;i<7;i++,d.setDate(d.getDate()+1)){
+   const key=dayKey(d),n=data.sessions.filter(s=>dayKey(s.date)===key).length;total+=n;
+   const cls=(n?'done':'')+(key===dayKey(Date.now())?' today':'');
+   cells+=d.getMonth()!==m?'<span></span>':`<button class="${cls}" aria-label="${key}${n?', workout done':''}" ${n?`data-a="day" data-id="${key}"`:''}>${d.getDate()}</button>`;
+  }
+  h+=`<div class="cal${total>=3?' week':''}">${cells}</div>`;   // 3 workouts = green week
+ }while(d.getMonth()===m);
+ return h;
+}
 function home(){
  const c=data.current, day=c?c.day:data.sessions.length%3;
- app.innerHTML=`<h1>Workout</h1>
+ app.innerHTML=calendar()+`
  ${cycles()>=12?'<p>Routine complete: 12 cycles done. You can keep repeating it.</p>':''}
- <p>Next up: Day ${day+1}</p><p>Cycle ${cycles()+1} · ${data.sessions.length} workouts saved</p>
+ <p>Next up: Day ${day+1} · Cycle ${cycles()+1}</p>
  <button class="main" data-a="start">${c?'Resume':'Start'} workout</button>
  <button data-a="mute">Chime: ${data.mute?'off':'on'}</button>`;
+}
+// Summary of the workout(s) done on one day; tap a set to correct it
+function summary(key){
+ let h='';
+ data.sessions.forEach((s,si)=>{
+  if(dayKey(s.date)!==key)return;
+  h+=`<p>${new Date(s.date).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})}</p><h1>Day ${s.day+1}</h1>`;
+  new Set([...(s.names||DAYS[s.day]),...Object.keys(s.sets)]).forEach(n=>{
+   h+=`<div class="card">${safe(n)}`;
+   if(!s.sets[n])h+='<div>Skipped</div>';
+   else s.sets[n].forEach((set,k)=>{
+    if(!set)return;
+    const id=`${si}|${n}|${k}`;
+    h+=editing!==id?`<button data-a="past" data-id="${safe(id)}">${label(n,set)}</button>`
+     :`<div class="row"><span><input id="ew" type="number" inputmode="decimal" aria-label="kg" value="${set.w||''}"> kg</span></div>
+       <div class="row"><span><input id="er" type="number" inputmode="numeric" aria-label="reps" value="${set.r}"> reps</span></div>
+       <button class="main" data-a="savepast" data-id="${safe(id)}">Save set</button>`;
+   });
+   h+='</div>';
+  });
+ });
+ app.innerHTML=h;
 }
 
 // ---- Moving between screens (works with the phone's Back button) ----
 const go=(state)=>{history.pushState({...state,depth:(view()?.depth||0)+1},'');editing=null;render();scrollTo(0,0)};
-onpopstate=()=>{editing=null;if(view()&&data.current)data.current.i=view().i;render()};
+onpopstate=()=>{editing=null;if(view()?.i!=null&&data.current)data.current.i=view().i;render()};
 function close(){
  const c=data.current;
  // A workout only counts if at least one set was logged
- if(Object.keys(c.sets).length) data.sessions.push({day:c.day,date:c.date,sets:c.sets});
+ if(Object.keys(c.sets).length) data.sessions.push({day:c.day,date:c.date,sets:c.sets,names:[...DAYS[c.day]]});
  data.current=null;rest=null;save();
  lock?.release().catch(()=>{});
  view()?history.go(-view().depth):render();
@@ -117,6 +161,14 @@ const actions={
   awake();go({i:data.current.i});
  },
  mute(){data.mute=!data.mute},
+ month(k){shown=new Date(shown.getFullYear(),shown.getMonth()+k,1)},
+ day(k,b){go({date:b.dataset.id})},
+ past(k,b){editing=b.dataset.id},
+ savepast(k,b){
+  const [si,n,i]=b.dataset.id.split('|'),w=document.getElementById('ew').value,r=+document.getElementById('er').value;
+  if(r<1||(w===''&&!BODYWEIGHT.includes(n)))return alert('Enter a weight and reps.');
+  data.sessions[si].sets[n][i]={w:+w,r};editing=null;
+ },
  list(){go({i:view().i,list:true})},
  jump(k){history.replaceState({i:k,depth:view().depth},'');data.current.i=k},
  next(){data.current.i=view().i+1;go({i:data.current.i})},
@@ -141,12 +193,13 @@ app.onclick=e=>{
  const b=e.target.closest('[data-a]');if(!b)return;
  actions[b.dataset.a](+b.dataset.k,b);
  save();
- if(data.current||!view())render();
+ render();
 };
 // Save typed numbers and notes as you type
 app.oninput=e=>{
  const t=e.target;
  if(t.id==='note')data.notes[name()]=t.value;
+ else if(t.dataset.k===undefined)return;
  else draft(name(),+t.dataset.k)[t.dataset.f]=t.value===''?'':+t.value;
  save();
 };
