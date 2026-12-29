@@ -1,7 +1,7 @@
 // Change the version number whenever any file changes, so the phone fetches the update.
 // A "service worker": a helper that keeps a copy of the app on your phone.
 // CACHE names that copy.
-const CACHE='workout-v1';
+const CACHE='workout-v2';
 // The files to copy.
 const FILES=['./','index.html','app.js','manifest.json','icon-192.png','icon-512.png'];
 // On install: download every file into the copy.
