@@ -1,105 +1,163 @@
-// This file makes the five tests work. Lines starting with // are notes for people; the phone ignores them.
+// ---- Your routine: change exercise names here ----
+const DAYS=[
+ ['Leg press','Chest press','Chest-supported row','Seated leg curls','Lateral raises','Crunches'],
+ ['Hip thrusts','Lat pulldown','Incline chest press','Dumbbell Romanian deadlifts','Alternating bicep curls','Calf raises'],
+ ['Hack squat (or step-ups)','Chest-supported row','Lateral raises','Overhead tricep extensions','Abductor machine','Lying leg raises']];
+const BODYWEIGHT=['Crunches','Lying leg raises'];   // weight is optional for these
 
-// Shortcut: $('add') finds the item on the page whose id is "add".
-const $=id=>document.getElementById(id);
-// --- Saving data (IndexedDB, a small database inside the browser) ---
-// Turns a database request into something we can "await" (wait for).
+// ---- Saved data (IndexedDB, the browser's database) ----
+let data={sessions:[],current:null,mute:false,notes:{
+ 'Chest-supported row':'Elbows at 45°',
+ 'Lying leg raises':'Switch to hanging leg raises when possible'}};
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
-// Open the database (version 1). The first time, create a storage box called 'kv'.
-const open=indexedDB.open('workout-test',1);
-open.onupgradeneeded=()=>open.result.createObjectStore('kv');
-const db=req(open);
-// get('name') reads a saved value. set('name', value) saves one.
-const store=async m=>(await db).transaction('kv',m).objectStore('kv');
-const get=async k=>req((await store('readonly')).get(k));
-const set=async(k,v)=>req((await store('readwrite')).put(v,k));
-// --- Test 2: the saved number ---
-let count=0;
-const show=()=>$('count').textContent='Saved number: '+count;
-get('count').then(v=>{count=v||0;show()});
-// Ask the browser not to delete this data when the phone is low on space.
-if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
-// When "Add one" is tapped: increase the number, save it, show it.
-$('add').onclick=async()=>{count++;await set('count',count);show()};
+const opening=indexedDB.open('workout',1);
+opening.onupgradeneeded=()=>opening.result.createObjectStore('kv');
+const db=req(opening);
+const save=async()=>req((await db).transaction('kv','readwrite').objectStore('kv').put(data,'data'));
 
-// --- Test 3: export a backup ---
-$('exp').onclick=async()=>{
-  const data=JSON.stringify({count,saved:new Date().toISOString()});
-  try{
-    // If the browser allows it, write into a file you choose. We remember
-    // which file (its "handle") so the next export overwrites it.
-    if(window.showSaveFilePicker){
-      let h=await get('file');
-      if(h&&await h.requestPermission({mode:'readwrite'})!=='granted')h=null;
-      if(!h){h=await showSaveFilePicker({suggestedName:'workout-backup.json',types:[{accept:{'application/json':['.json']}}]});await set('file',h)}
-      const w=await h.createWritable();await w.write(data);await w.close();
-      $('bk').textContent='Saved to '+h.name+' (number '+count+')';
-    // Otherwise, fall back to an ordinary download.
-    }else{
-      const a=document.createElement('a');
-      a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
-      a.download='workout-backup.json';a.click();
-      $('bk').textContent='Downloaded. This browser cannot overwrite files.';
-    }
-  // "AbortError" just means you closed the file chooser, so it is ignored.
-  }catch(e){
-    if(e.name!=='AbortError'){await set('file',null);$('bk').textContent='Export failed: '+e.message+'. Tap again to choose a file.'}
+// ---- Helpers ----
+const app=document.getElementById('app');
+const safe=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');  // show typed text safely
+const view=()=>history.state;                 // which screen we are on (null = home)
+const cycles=()=>Math.floor(data.sessions.length/3);
+const names=()=>DAYS[data.current.day];
+const name=()=>names()[view().i];
+const logged=n=>data.current.sets[n]||[];
+const target=()=>cycles()>=4?3:2;             // 3 sets after 4 full cycles
+const count=n=>Math.max(target(),logged(n).length,data.current.extra[n]||0);
+const label=(n,s)=>(BODYWEIGHT.includes(n)&&!s.w?'':s.w+' kg × ')+s.r+(BODYWEIGHT.includes(n)&&!s.w?' reps':'');
+// The most recent time this exercise was actually done
+const last=n=>{for(let i=data.sessions.length-1;i>=0;i--){const s=data.sessions[i].sets[n];if(s)return s}return []};
+// Numbers shown for a set: what you typed, or logged, or did last time
+function draft(n,k){
+ const d=data.current.drafts, id=n+k, old=last(n);
+ return d[id]||(d[id]={...(logged(n)[k]||old[k]||old[old.length-1]||{w:'',r:8})});
+}
+let editing=null;                             // a ticked set being edited
+
+// ---- Drawing the screens ----
+function render(){
+ const v=view();
+ if(!v||!data.current) return home();
+ const n=name(), title=`Day ${data.current.day+1}`;
+ if(v.list){
+  app.innerHTML=`<h1>${title}</h1>`+names().map((x,i)=>`<button data-a="jump" data-k="${i}">${logged(x).filter(Boolean).length>=target()?'✓ ':''}${x}</button>`).join('');
+  return;
+ }
+ let h=`<button data-a="end">End workout</button>
+ <button data-a="list">${title} · Exercise ${v.i+1} of ${names().length} ▾</button><h1>${n}</h1>`;
+ const old=last(n).filter(Boolean);
+ if(old.length) h+=`<div>Last time: ${old.map(s=>label(n,s)).join(', ')}</div>`;
+ h+=n in data.notes?`<textarea id="note" aria-label="Note">${safe(data.notes[n])}</textarea>`:`<button data-a="note">+ Add note</button>`;
+ for(let k=0;k<count(n);k++){
+  const done=logged(n)[k];
+  if(done&&editing!==n+k) h+=`<button data-a="edit" data-k="${k}">✓ Set ${k+1} · ${label(n,done)}</button>`;
+  else{
+   const s=draft(n,k);
+   const row=(f,unit,step)=>`<div class="row"><button aria-label="Less ${unit}" data-a="step" data-k="${k}" data-f="${f}" data-d="-${step}">−</button>
+    <span><input type="number" inputmode="decimal" aria-label="${unit}" data-k="${k}" data-f="${f}" value="${s[f]}"> ${unit}</span>
+    <button aria-label="More ${unit}" data-a="step" data-k="${k}" data-f="${f}" data-d="${step}">+</button></div>`;
+   h+=`<div class="card">Set ${k+1}${row('w','kg',2.5)}${row('r','reps',1)}<button class="main" data-a="log" data-k="${k}">${done?'Save':'Log'} set ${k+1}</button></div>`;
   }
-};
-// --- Import: read the chosen file, check it, then restore the number ---
-$('imp').onchange=async e=>{
-  const f=e.target.files[0];if(!f)return;
-  try{
-    const d=JSON.parse(await f.text());
-    if(typeof d.count!=='number')throw 0;
-    count=d.count;await set('count',count);show();$('bk').textContent='Restored number '+count;
-  }catch{$('bk').textContent='That is not a backup file from this app.'}
-  e.target.value='';
-};
-
-// --- Test 4: rest timer ---
-let audio,timer,lock;
-// A soft two-note chime, generated by the phone (no sound file needed).
-// Each note fades in quickly and then dies away, like a small bell.
-function beep(){
-  [[659,0],[988,.18]].forEach(([pitch,delay])=>{
-    const note=audio.createOscillator(),volume=audio.createGain(),t=audio.currentTime+delay;
-    note.frequency.value=pitch;
-    volume.gain.setValueAtTime(.001,t);
-    volume.gain.exponentialRampToValueAtTime(.5,t+.02);
-    volume.gain.exponentialRampToValueAtTime(.001,t+.9);
-    note.connect(volume).connect(audio.destination);
-    note.start(t);note.stop(t+.9);
-  });
+  h+=rest&&rest.id===n+k
+   ?`<div class="row line card"><span id="clock">${clock()}</span><button data-a="time" data-d="-15">−15</button><button data-a="time" data-d="15">+15</button><button data-a="skip">Skip</button></div>`
+   :`<button class="line" data-a="rest" data-k="${k}">Rest timer · 1:30</button>`;
+ }
+ h+=`<button data-a="add">+ Add set</button>`;
+ h+=v.i<names().length-1?`<button class="line" data-a="next">Next exercise</button>`:`<button class="main" data-a="finish">Finish workout</button>`;
+ app.innerHTML=h;
 }
-// Sound is only allowed after a tap, so audio is set up here.
-$('rest').onclick=async()=>{
-  audio=audio||new AudioContext();audio.resume();
-  clearInterval(timer);
-  // Store the finish time, so the countdown stays accurate even if updates are delayed.
-  const end=Date.now()+10000;
-  // Ask the phone to keep the screen on (a "wake lock").
-  try{if(lock)await lock.release();lock=await navigator.wakeLock.request('screen')}catch{}
-  // Runs four times a second: show time left, then vibrate and beep at zero.
-  const tick=()=>{
-    const left=Math.ceil((end-Date.now())/1000);
-    if(left>0){$('time').textContent=left+' s';return}
-    clearInterval(timer);$('time').textContent='Rest over';
-    if(navigator.vibrate)navigator.vibrate([300,150,300]);
-    if(!$('mute').checked)beep();
-  };
-  tick();timer=setInterval(tick,250);
+function home(){
+ const c=data.current, day=c?c.day:data.sessions.length%3;
+ app.innerHTML=`<h1>Workout</h1>
+ ${cycles()>=12?'<p>Routine complete: 12 cycles done. You can keep repeating it.</p>':''}
+ <p>Next up: Day ${day+1}</p><p>Cycle ${cycles()+1} · ${data.sessions.length} workouts saved</p>
+ <button class="main" data-a="start">${c?'Resume':'Start'} workout</button>
+ <button data-a="mute">Chime: ${data.mute?'off':'on'}</button>`;
+}
+
+// ---- Moving between screens (works with the phone's Back button) ----
+const go=(state)=>{history.pushState({...state,depth:(view()?.depth||0)+1},'');editing=null;render();scrollTo(0,0)};
+onpopstate=()=>{editing=null;if(view()&&data.current)data.current.i=view().i;render()};
+function close(){
+ const c=data.current;
+ // A workout only counts if at least one set was logged
+ if(Object.keys(c.sets).length) data.sessions.push({day:c.day,date:c.date,sets:c.sets});
+ data.current=null;rest=null;save();
+ lock?.release().catch(()=>{});
+ view()?history.go(-view().depth):render();
+}
+const complete=()=>names().every(n=>logged(n).filter(Boolean).length>=target());
+
+// ---- Rest timer and chime ----
+let rest=null,audio,lock;
+const clock=()=>{const s=Math.max(0,Math.ceil((rest.end-Date.now())/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+function startRest(id){audio=audio||new AudioContext();audio.resume();rest={id,end:Date.now()+90000}}
+function chime(){
+ [[659,0],[988,.18]].forEach(([pitch,delay])=>{
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+delay;
+  o.frequency.value=pitch;
+  g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(.5,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+.9);
+  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.9);
+ });
+}
+setInterval(()=>{
+ if(!rest)return;
+ const el=document.getElementById('clock');if(el)el.textContent=clock();
+ if(Date.now()>=rest.end){rest=null;navigator.vibrate?.([300,150,300]);if(!data.mute)chime();render()}
+},250);
+// Keep the screen on during a workout
+const awake=async()=>{try{if(data.current)lock=await navigator.wakeLock.request('screen')}catch{}};
+document.addEventListener('visibilitychange',()=>document.visibilityState==='visible'&&awake());
+
+// ---- What each button does ----
+const actions={
+ start(){
+  if(!data.current)data.current={day:data.sessions.length%3,date:new Date().toISOString(),i:0,sets:{},drafts:{},extra:{}};
+  awake();go({i:data.current.i});
+ },
+ mute(){data.mute=!data.mute},
+ list(){go({i:view().i,list:true})},
+ jump(k){history.replaceState({i:k,depth:view().depth},'');data.current.i=k},
+ next(){data.current.i=view().i+1;go({i:data.current.i})},
+ note(){data.notes[name()]=''},
+ edit(k){editing=name()+k},
+ add(){data.current.extra[name()]=count(name())+1},
+ step(k,b){const s=draft(name(),k),f=b.dataset.f;s[f]=Math.max(f==='r'?1:0,(+s[f]||0)+ +b.dataset.d)},
+ log(k){
+  const n=name(),s=draft(n,k);
+  if(!BODYWEIGHT.includes(n)&&s.w==='')return alert('Enter a weight first.');
+  const isNew=!logged(n)[k];
+  (data.current.sets[n]=logged(n))[k]={w:+s.w,r:+s.r};
+  editing=null;if(isNew)startRest(n+k);
+ },
+ rest(k){startRest(name()+k)},
+ time(k,b){rest.end+=1000*b.dataset.d},
+ skip(){rest=null},
+ end(){if(complete()||confirm('End this workout before finishing it?'))close()},
+ finish(){actions.end()}
+};
+app.onclick=e=>{
+ const b=e.target.closest('[data-a]');if(!b)return;
+ actions[b.dataset.a](+b.dataset.k,b);
+ save();
+ if(data.current||!view())render();
+};
+// Save typed numbers and notes as you type
+app.oninput=e=>{
+ const t=e.target;
+ if(t.id==='note')data.notes[name()]=t.value;
+ else draft(name(),+t.dataset.k)[t.dataset.f]=t.value===''?'':+t.value;
+ save();
 };
 
-// --- Test 5: the phone's Back button ---
-// Opening the second screen adds a history step. Back removes it, which hides the screen.
-history.replaceState(null,'',location.pathname);
-$('go').onclick=()=>{if(!$('second').hidden)return;history.pushState(null,'','#second');$('second').hidden=false;$('second').scrollIntoView()};
-onpopstate=()=>$('second').hidden=location.hash!=='#second';
-
-// --- Test 1: offline ---
-// Start the helper in sw.js, and report when it is ready.
-if('serviceWorker' in navigator){
-  navigator.serviceWorker.register('sw.js').catch(()=>$('off').textContent='Offline setup failed.');
-  navigator.serviceWorker.ready.then(()=>$('off').textContent='Ready to work offline.');
-}
+// ---- Start the app: load data, reopen an unfinished workout, set up offline use ----
+(async()=>{
+ const stored=await req((await db).transaction('kv').objectStore('kv').get('data'));
+ if(stored)data=stored;
+ history.replaceState(null,'');
+ if(data.current){history.pushState({i:data.current.i,depth:1},'');awake()}
+ render();
+})();
+navigator.storage?.persist?.();
+navigator.serviceWorker?.register('sw.js');

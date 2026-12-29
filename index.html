@@ -1,24 +1,21 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
-<!-- This file is the page: what you see. The head holds settings, such as fitting a phone screen. -->
+<!-- Settings: fit a phone screen, app colour, name, manifest and icon -->
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b0b0f"><title>Workout test</title>
-<!-- The manifest lets the app be installed. -->
+<meta name="theme-color" content="#0b0b0f"><title>Workout</title>
 <link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
-<!-- Styles: colours, sizes and spacing. -->
+<!-- Styles: colours, sizes and spacing -->
 <style>
-body{margin:0;background:#0b0b0f;color:#fff;font:18px system-ui,sans-serif;padding:20px}
-h1{font-size:32px}h2{font-size:20px;margin:0 0 6px}p{color:#d4d4dc;margin:6px 0}
-section{background:#17171d;border-radius:18px;padding:14px;margin-bottom:12px}
-button,.file{display:block;width:100%;min-height:52px;margin-top:8px;border:0;border-radius:12px;background:#7c3aed;color:#fff;font:800 18px system-ui}
-input{color:#fff;margin-top:8px}output{display:block;margin-top:8px;color:#c4b5fd;font-weight:700}
+body{margin:0;background:#0b0b0f;color:#fff;font:700 18px system-ui,sans-serif;padding:16px 20px}
+h1{font-size:36px;margin:10px 0}
+button,input,textarea{font:800 18px system-ui;border:0;border-radius:12px;background:#26262e;color:#fff;min-height:48px;box-sizing:border-box}
+button,textarea{width:100%;margin-top:8px}
+.main{background:#7c3aed}.line{background:transparent;border:2px solid #7c3aed}
+.card{background:#17171d;border-radius:18px;padding:10px;margin-top:8px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.row button{width:64px;margin:0}
+.row input{width:110px;text-align:center;font-size:28px}
+textarea{padding:10px}
 </style></head><body>
-<!-- The five tests. Each "id" is a label that app.js uses to find that item. -->
-<h1>Phone tests</h1>
-<section><h2>1. Offline</h2><p>Install the app, turn on flight mode, then reopen it.</p><output id="off">Preparing…</output></section>
-<section><h2>2. Saved data</h2><p>Add one, close the app fully and reopen. The number should stay.</p><button id="add">Add one</button><output id="count"></output></section>
-<section><h2>3. Backup file</h2><p>Export, add one, export again. You should have one file, not two. Then import it.</p><button id="exp">Export backup</button><p>Import backup</p><input id="imp" type="file" accept=".json,application/json"><output id="bk"></output></section>
-<section><h2>4. Rest timer</h2><p>Try it with the screen on, then again after locking your phone.</p><label><input id="mute" type="checkbox"> Mute beep</label><button id="rest">Start 10-second rest</button><output id="time"></output></section>
-<section><h2>5. Back button</h2><p>Open the second screen, then use your phone’s Back.</p><button id="go">Open second screen</button></section>
-<section id="second" hidden><h2>Second screen</h2><p>Use your phone’s Back button or gesture. This box should disappear and the app stay open.</p></section>
-<!-- Load the code that makes the buttons work. -->
+<!-- app.js draws every screen inside this box -->
+<main id="app"></main>
 <script src="app.js"></script></body></html>
