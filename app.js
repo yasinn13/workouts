@@ -149,7 +149,11 @@ function summary(key){
 
 // ---- Moving between screens (works with the phone's Back button) ----
 const go=(state)=>{history.pushState({...state,depth:(view()?.depth||0)+1},'');editing=null;render();scrollTo(0,0)};
-onpopstate=()=>{editing=null;if(view()?.i!=null&&data.current){data.current.i=view().i;save()}render()};
+// A workout with nothing logged is thrown away when you leave it
+function dropEmpty(){
+ if(data.current&&!Object.keys(data.current.sets).length){data.current=null;rest=null;lock?.release().catch(()=>{});save()}
+}
+onpopstate=()=>{if(!view())dropEmpty();editing=null;if(view()?.i!=null&&data.current){data.current.i=view().i;save()}render()};
 function close(){
  const c=data.current;
  // A workout only counts if at least one set was logged
@@ -316,6 +320,7 @@ app.oninput=e=>{
  const stored=await req((await db).transaction('kv').objectStore('kv').get('data'));
  if(stored)data={...data,...stored};
  history.replaceState(null,'');
+ dropEmpty();
  render();
 })();
 navigator.storage?.persist?.();
