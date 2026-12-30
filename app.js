@@ -3,10 +3,11 @@ const DAYS=[
  ['Leg press','Chest press','Chest-supported row','Seated leg curls','Lateral raises','Crunches'],
  ['Hip thrusts','Lat pulldown','Incline chest press','Dumbbell Romanian deadlifts','Alternating bicep curls','Calf raises'],
  ['Hack squat (or step-ups)','Chest-supported row','Lateral raises','Overhead tricep extensions','Abductor machine','Lying leg raises']];
-const BODYWEIGHT=['Crunches','Lying leg raises'];   // weight is optional for these
+const BODYWEIGHT=['Crunches','Lying leg raises','Hanging leg raises'];   // weight is optional for these
 
 // ---- Saved data (IndexedDB, the browser's database) ----
-let data={sessions:[],current:null,mute:false,notes:{
+// routine = your current exercises; custom = ones you wrote in
+let data={sessions:[],current:null,mute:false,custom:[],routine:DAYS.map(d=>[...d]),notes:{
  'Chest-supported row':'Elbows at 45°',
  'Lying leg raises':'Switch to hanging leg raises when possible'}};
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -20,7 +21,7 @@ const app=document.getElementById('app');
 const safe=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');  // show typed text safely
 const view=()=>history.state;                 // which screen we are on (null = home)
 const cycles=()=>Math.floor(data.sessions.length/3);
-const names=()=>DAYS[data.current.day];
+const names=()=>data.current.names||data.routine[data.current.day];
 const name=()=>names()[view().i];
 const logged=n=>data.current.sets[n]||[];
 const target=()=>cycles()>=4?3:2;             // 3 sets after 4 full cycles
@@ -41,12 +42,20 @@ function render(){
  if(v?.date) return summary(v.date);
  if(!v||!data.current) return home();
  const n=name(), title=`Day ${data.current.day+1}`;
+ if(v.swap){
+  const all=[...new Set([...data.routine.flat(),...data.custom])].filter(x=>!names().includes(x));
+  app.innerHTML=`<h1>Swap ${safe(n)}</h1><input id="q" type="search" placeholder="Search exercises" aria-label="Search exercises">
+  ${all.map(x=>`<button data-a="pick" data-id="${safe(x)}">${safe(x)}</button>`).join('')}
+  <button class="main" data-a="write">+ Write in a new exercise</button>
+  <p><label><input id="perm" type="checkbox"> Make this a permanent change</label></p>`;
+  return;
+ }
  if(v.list){
-  app.innerHTML=`<h1>${title}</h1>`+names().map((x,i)=>`<button data-a="jump" data-k="${i}">${logged(x).filter(Boolean).length>=target()?'✓ ':''}${x}</button>`).join('');
+  app.innerHTML=`<h1>${title}</h1>`+names().map((x,i)=>`<button data-a="jump" data-k="${i}">${logged(x).filter(Boolean).length>=target()?'✓ ':''}${safe(x)}</button>`).join('');
   return;
  }
  let h=`<button data-a="end">End workout</button>
- <button data-a="list">${title} · Exercise ${v.i+1} of ${names().length} ▾</button><h1>${n}</h1>`;
+ <button data-a="list">${title} · Exercise ${v.i+1} of ${names().length} ▾</button><h1>${safe(n)}</h1><button data-a="swap">Swap exercise</button>`;
  const old=last(n).filter(Boolean);
  if(old.length) h+=`<div>Last time: ${old.map(s=>label(n,s)).join(', ')}</div>`;
  h+=n in data.notes?`<textarea id="note" aria-label="Note">${safe(data.notes[n])}</textarea>`:`<button data-a="note">+ Add note</button>`;
@@ -83,7 +92,7 @@ function calendar(){
   for(let i=0;i<7;i++,d.setDate(d.getDate()+1)){
    const key=dayKey(d),n=data.sessions.filter(s=>dayKey(s.date)===key).length;total+=n;
    const cls=(n?'done':'')+(key===dayKey(Date.now())?' today':'');
-   cells+=d.getMonth()!==m?'<span></span>':`<button class="${cls}" aria-label="${key}${n?', workout done':''}" ${n?`data-a="day" data-id="${key}"`:''}>${d.getDate()}</button>`;
+   cells+=d.getMonth()!==m?'<span></span>':`<button class="${cls}" aria-label="${key}${n?', workout done':''}" ${n?`data-a="day" data-id="${key}"`:d<=new Date()?`data-a="past_add" data-id="${key}"`:''}>${d.getDate()}</button>`;
   }
   h+=`<div class="cal${total>=3?' week':''}">${cells}</div>`;   // 3 workouts = green week
  }while(d.getMonth()===m);
@@ -92,10 +101,15 @@ function calendar(){
 function home(){
  const c=data.current, day=c?c.day:data.sessions.length%3;
  app.innerHTML=calendar()+`
+ ${data.suggest?'<p>Cycle complete. Time for a backup?</p><button class="main" data-a="export">Back up now</button>':''}
+ ${data.sessions.length?'':'<p>No workouts saved. If you have a backup, import it below before exporting.</p>'}
  ${cycles()>=12?'<p>Routine complete: 12 cycles done. You can keep repeating it.</p>':''}
  <p>Next up: Day ${day+1} · Cycle ${cycles()+1}</p>
  <button class="main" data-a="start">${c?'Resume':'Start'} workout</button>
- <button data-a="mute">Chime: ${data.mute?'off':'on'}</button>`;
+ <button data-a="mute">Chime: ${data.mute?'off':'on'}</button>
+ <button data-a="export">Export backup</button>
+ <label class="file">Import backup <input id="imp" type="file" accept=".json,application/json"></label>
+ <p>${safe(message)}</p>`;
 }
 // Summary of the workout(s) done on one day; tap a set to correct it
 function summary(key){
@@ -116,6 +130,7 @@ function summary(key){
    });
    h+='</div>';
   });
+  h+=`<button data-a="remove" data-k="${si}">Delete this workout</button>`;
  });
  app.innerHTML=h;
 }
@@ -126,7 +141,11 @@ onpopstate=()=>{editing=null;if(view()?.i!=null&&data.current)data.current.i=vie
 function close(){
  const c=data.current;
  // A workout only counts if at least one set was logged
- if(Object.keys(c.sets).length) data.sessions.push({day:c.day,date:c.date,sets:c.sets,names:[...DAYS[c.day]]});
+ if(Object.keys(c.sets).length) {
+  data.sessions.push({day:c.day,date:c.date,sets:c.sets,names:[...(c.names||DAYS[c.day])]});
+  data.sessions.sort((a,b)=>new Date(a.date)-new Date(b.date));   // keep date order
+  if(data.sessions.length%3===0)data.suggest=true;               // a cycle just ended
+ }
  data.current=null;rest=null;save();
  lock?.release().catch(()=>{});
  view()?history.go(-view().depth):render();
@@ -154,13 +173,76 @@ setInterval(()=>{
 const awake=async()=>{try{if(data.current)lock=await navigator.wakeLock.request('screen')}catch{}};
 document.addEventListener('visibilitychange',()=>document.visibilityState==='visible'&&awake());
 
+// Begin the next workout in the rotation, dated today or a past day
+function newWorkout(date){
+ const day=data.sessions.length%3;
+ data.current={day,date:date.toISOString(),i:0,sets:{},drafts:{},extra:{},names:[...data.routine[day]]};
+}
+// ---- Swapping an exercise ----
+function swapTo(x){
+ const i=view().i, permanent=document.getElementById('perm').checked;
+ data.current.names=[...names()];data.current.names[i]=x;           // today
+ if(permanent)data.routine[data.current.day][i]=x;                 // future workouts
+ history.back();
+}
+// ---- Backup: one file that each export overwrites ----
+let message='';
+const store=async(mode)=>(await db).transaction('kv',mode).objectStore('kv');
+async function backup(){
+ if(!data.sessions.length){message='Nothing to back up yet.';return render()}
+ try{
+  let h=await req((await store('readonly')).get('file'));
+  if(h&&await h.requestPermission({mode:'readwrite'})!=='granted')h=null;
+  if(!h)h=await showSaveFilePicker({suggestedName:'workout-backup.json'});
+  // Warn before replacing a backup that holds more workouts
+  let old=0;try{old=JSON.parse(await(await h.getFile()).text()).sessions.length}catch{}
+  if(old>data.sessions.length&&!confirm('That file holds more workouts than the app. Replace it anyway?'))return;
+  const w=await h.createWritable();await w.write(JSON.stringify({...data,current:null,suggest:false}));await w.close();
+  await req((await store('readwrite')).put(h,'file'));
+  data.suggest=false;save();message='Backed up '+data.sessions.length+' workouts.';
+ }catch(e){
+  if(e.name!=='AbortError'){(await store('readwrite')).delete('file');message='Backup failed. Tap export to choose the file again.'}
+ }
+ render();
+}
+async function restore(file){
+ try{
+  const d=JSON.parse(await file.text());
+  if(!Array.isArray(d.sessions))throw 0;
+  if(!confirm(`Replace what is in the app with ${d.sessions.length} saved workouts?`))return;
+  data={...data,...d,current:null};save();message='Backup restored.';
+ }catch{message='That is not a workout backup file.'}
+ render();
+}
+app.onchange=e=>{if(e.target.id==='imp'&&e.target.files[0])restore(e.target.files[0])};
+
 // ---- What each button does ----
 const actions={
  start(){
-  if(!data.current)data.current={day:data.sessions.length%3,date:new Date().toISOString(),i:0,sets:{},drafts:{},extra:{}};
+  if(!data.current)newWorkout(new Date());
   awake();go({i:data.current.i});
  },
  mute(){data.mute=!data.mute},
+ export(){backup()},
+ swap(){go({i:view().i,swap:true})},
+ pick(k,b){swapTo(b.dataset.id)},
+ write(){
+  const x=(prompt('Name of the new exercise',document.getElementById('q').value)||'').replace(/\|/g,'').trim();
+  if(!x)return;
+  if(names().includes(x))return alert('That is already in today’s workout.');
+  if(!data.custom.includes(x))data.custom.push(x);
+  swapTo(x);
+ },
+ past_add(k,b){
+  if(data.current)return alert('Finish your unfinished workout first.');
+  const date=new Date(b.dataset.id);date.setHours(12);
+  if(!confirm('Add a workout for '+date.toLocaleDateString('en-GB',{day:'numeric',month:'long'})+'?'))return;
+  newWorkout(date);go({i:0});
+ },
+ remove(k){
+  if(!confirm('Delete this workout? This cannot be undone.'))return;
+  data.sessions.splice(k,1);history.back();
+ },
  month(k){shown=new Date(shown.getFullYear(),shown.getMonth()+k,1)},
  day(k,b){go({date:b.dataset.id})},
  past(k,b){editing=b.dataset.id},
@@ -198,6 +280,7 @@ app.onclick=e=>{
 // Save typed numbers and notes as you type
 app.oninput=e=>{
  const t=e.target;
+ if(t.id==='q'){app.querySelectorAll('[data-a=pick]').forEach(b=>b.hidden=!b.dataset.id.toLowerCase().includes(t.value.toLowerCase()));return}
  if(t.id==='note')data.notes[name()]=t.value;
  else if(t.dataset.k===undefined)return;
  else draft(name(),+t.dataset.k)[t.dataset.f]=t.value===''?'':+t.value;
@@ -207,7 +290,7 @@ app.oninput=e=>{
 // ---- Start the app: load data, reopen an unfinished workout, set up offline use ----
 (async()=>{
  const stored=await req((await db).transaction('kv').objectStore('kv').get('data'));
- if(stored)data=stored;
+ if(stored)data={...data,...stored};
  history.replaceState(null,'');
  if(data.current){history.pushState({i:data.current.i,depth:1},'');awake()}
  render();
